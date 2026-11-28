@@ -1,5 +1,11 @@
 /* XP-style session action dialog. Actions are explicit and never shell-parsed. */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <signal.h>
+#include <sys/socket.h>
 #include <unistd.h>
+#include <gdk/gdkwayland.h>
+#include <wayland-client.h>
 #include "session-dialog.h"
 #include "session-power.h"
 #include "../shared/sounds.h"
@@ -10,6 +16,31 @@
 static GtkWidget *dialog, *message;
 static GtkWidget *logoff_dialog, *logoff_message;
 static GtkWidget *backdrop;
+
+gboolean xpwm_end_session(GError **error)
+{
+	const char *pid = g_getenv("XPWM_COMPOSITOR_PID");
+	GdkDisplay *display = gdk_display_get_default();
+	struct ucred peer;
+	socklen_t length = sizeof(peer);
+	guint64 expected;
+
+	if (pid && GDK_IS_WAYLAND_DISPLAY(display) &&
+			g_ascii_string_to_unsigned(pid, 10, 2, G_MAXINT, &expected, NULL)) {
+		struct wl_display *wayland = gdk_wayland_display_get_wl_display(display);
+		/* Check the connected compositor before using an inherited PID. */
+		if (getsockopt(wl_display_get_fd(wayland), SOL_SOCKET, SO_PEERCRED, &peer, &length) == 0 &&
+				length == sizeof(peer) && peer.uid == getuid() && peer.pid == (pid_t)expected) {
+			if (kill(peer.pid, SIGTERM) == 0) return TRUE;
+			const int saved_errno = errno;
+			g_set_error(error, G_IO_ERROR, g_io_error_from_errno(saved_errno),
+					"Unable to end the XPWm session: %s", g_strerror(saved_errno));
+			return FALSE;
+		}
+	}
+	g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, "Unable to identify the XPWm session to end.");
+	return FALSE;
+}
 
 static void show_error(GError *error)
 {
@@ -40,15 +71,11 @@ static void power_done(GObject *source,GAsyncResult *result,gpointer data)
 
 static gboolean execute_action(int action, GError **error)
 {
-	const char *name, *argv[4];
-	char uid[32];
+	const char *name;
 	if (action == XPWM_SESSION_STANDBY) { name = "suspend";  }
 	else if (action == XPWM_SESSION_POWEROFF) { name = "poweroff";  }
 	else if (action == XPWM_SESSION_REBOOT) { name = "reboot";  }
-	else {
-		name = "logoff"; g_snprintf(uid, sizeof(uid), "%u", (unsigned)getuid());
-		argv[0] = "loginctl"; argv[1] = "terminate-user"; argv[2] = uid; argv[3] = NULL;
-	}
+	else { name = "logoff"; }
 	if (g_getenv("XPWM_SESSION_DRY_RUN")) {
 		const char *marker = g_getenv("XPWM_SESSION_MARKER");
 		if (marker && !g_file_set_contents(marker, name, -1, error)) return FALSE;
@@ -73,11 +100,11 @@ static gboolean execute_action(int action, GError **error)
 			NULL, NULL, NULL, error);
 		g_free(screen); g_free(dir); g_free(exe);
 		if (result) return TRUE;
-		/* An installed shell may omit the helper; retain a safe direct fallback. */
+		/* An installed shell may omit the helper. */
 		xp_sound_play(XPWM_SOUND_LOGOFF);
 		g_clear_error(error);
 	}
-	return g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, error);
+	return xpwm_end_session(error);
 }
 
 static void response(GtkDialog *window, gint response_id, gpointer data)

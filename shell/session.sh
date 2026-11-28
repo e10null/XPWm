@@ -5,9 +5,12 @@ project_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$project_root"
 XPWM_PROJECT_ROOT="$project_root"
 . "$project_root/tools/session-theme.sh"
-# D-Bus activated browser/keyring dialogs need the live Wayland environment.
+# D-Bus activated portals and dialogs need the live Wayland environment.
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    dbus-update-activation-environment DISPLAY XAUTHORITY WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE || true
+    set -- DISPLAY XAUTHORITY WAYLAND_DISPLAY XDG_RUNTIME_DIR \
+        XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS
+    if [ "${XPWM_SHARED_SESSION_BUS:-0}" = 1 ]; then set -- --systemd "$@"; fi
+    dbus-update-activation-environment "$@" || true
 fi
 # Optional platform integration runs before desktop services and logon sounds.
 for session_hook in "$project_root"/platforms/*/session.sh; do

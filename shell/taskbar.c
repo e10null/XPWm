@@ -48,6 +48,7 @@ static void schedule_hide(void);
 static void set_hidden(gboolean hidden);
 static void apply_settings(void);
 static void open_properties(GtkMenuItem *item, gpointer data);
+static void task_menu_remove(Task *task);
 enum { BAR_HEIGHT = 30, START_WIDTH = 100, QUICK_WIDTH = 50, QUICK_BUTTON = 23 };
 
 static void redraw(void) { if (canvas) gtk_widget_queue_draw(canvas); }
@@ -120,10 +121,11 @@ static void closed(void *data, struct zwlr_foreign_toplevel_handle_v1 *h)
 	Task *t = data;
 	if (pressed == t) pressed = NULL;
 	if (hover == t) hover = NULL;
- if (task_menu) gtk_menu_popdown(GTK_MENU(task_menu));
 	tasks = g_list_remove(tasks, t);
 	zwlr_foreign_toplevel_handle_v1_destroy(h);
-	t->handle = NULL; task_unref(t); redraw();
+	t->handle = NULL;
+	task_menu_remove(t);
+	task_unref(t); redraw();
 }
 static const struct zwlr_foreign_toplevel_handle_v1_listener task_listener = {
 	.title = title, .app_id = appid, .output_enter = output, .output_leave = output,
@@ -180,17 +182,22 @@ static void start_logo(cairo_t *cr, int x, int y)
 }
 static int quick_width(void) { return settings.quick_launch ? QUICK_WIDTH : 0; }
 static const char *task_app_id(gpointer data) { return ((Task *)data)->app_id; }
+static int task_area_width(void)
+{
+ return MAX(0, gtk_widget_get_allocated_width(canvas) - START_WIDTH - quick_width() - xp_tray_width() - 8);
+}
 static GPtrArray *task_buttons(void)
 {
- int available = gtk_widget_get_allocated_width(canvas) - START_WIDTH - quick_width() - xp_tray_width() - 8;
- return taskbar_groups_build(tasks, task_app_id, settings.group_similar, available);
+ return taskbar_groups_build(tasks, task_app_id, settings.group_similar, task_area_width());
 }
-static int task_width(void)
+static int task_width(GPtrArray *buttons)
 {
- int available = gtk_widget_get_allocated_width(canvas) - START_WIDTH - quick_width() - xp_tray_width() - 8;
- GPtrArray *buttons = task_buttons();
- int width = CLAMP(available / MAX(1, (int)buttons->len), 70, 160);
- g_ptr_array_unref(buttons); return width;
+ return CLAMP(task_area_width() / MAX(1, (int)buttons->len), 70, 160);
+}
+static void clamp_task_scroll(GPtrArray *buttons, int width)
+{
+ int visible = MAX(1, task_area_width() / width);
+ first_task = CLAMP(first_task, 0, MAX(0, (int)buttons->len - visible));
 }
 static GPtrArray *task_members(Task *task)
 {
@@ -213,11 +220,13 @@ static int quick_at(double x)
 }
 static Task *task_at(double x)
 {
-	int width = gtk_widget_get_allocated_width(canvas);
-	if (x < START_WIDTH + 4 + quick_width() || x >= width - xp_tray_width() - 4) return NULL;
+	int offset = START_WIDTH + 4 + quick_width();
+	if (x < offset || x >= offset + task_area_width()) return NULL;
 	GPtrArray *buttons = task_buttons();
- int index = first_task + (int)(x - START_WIDTH - 4 - quick_width()) / task_width();
- Task *task = index >= 0 && (guint)index < buttons->len ? g_ptr_array_index((GPtrArray *)g_ptr_array_index(buttons, index), 0) : NULL;
+ int width = task_width(buttons);
+ clamp_task_scroll(buttons, width);
+ int index = first_task + (int)(x - offset) / width;
+ Task *task = (guint)index < buttons->len ? g_ptr_array_index((GPtrArray *)g_ptr_array_index(buttons, index), 0) : NULL;
  g_ptr_array_unref(buttons); return task;
 }
 static void quick_icon(cairo_t *cr, int which, int x, int y)
@@ -238,7 +247,8 @@ static void quick_icon(cairo_t *cr, int which, int x, int y)
 }
 static gboolean draw(GtkWidget *widget, cairo_t *cr, gpointer data)
 {
-	int width = gtk_widget_get_allocated_width(widget), x, i = 0, tw = task_width();
+	int width = gtk_widget_get_allocated_width(widget), x, i = 0;
+	int available = task_area_width();
 	GDateTime *now = g_date_time_new_now_local();
 	char *clock = g_date_time_format(now, "%I:%M %p");
 	/* XP's en-US short time has no leading zero (1:05 PM, not 01:05 PM). */
@@ -282,16 +292,17 @@ static gboolean draw(GtkWidget *widget, cairo_t *cr, gpointer data)
 	}
 	if (settings.quick_launch) { cairo_set_source_rgba(cr, .04, .18, .50, .8); cairo_rectangle(cr, START_WIDTH + quick_width() + 3, 5, 1, BAR_HEIGHT - 10); cairo_fill(cr); }
 	cairo_save(cr);
-	cairo_rectangle(cr, START_WIDTH+4+quick_width(), 0, MAX(1, width-START_WIDTH-quick_width()-xp_tray_width()-8), BAR_HEIGHT); cairo_clip(cr);
+	cairo_rectangle(cr, START_WIDTH+4+quick_width(), 0, available, BAR_HEIGHT); cairo_clip(cr);
 	GPtrArray *buttons = task_buttons();
- first_task = CLAMP(first_task, 0, MAX(0, (int)buttons->len-1));
+ int tw = task_width(buttons);
+ clamp_task_scroll(buttons, tw);
  for (guint n = first_task; n < buttons->len; n++, i++) {
   GPtrArray *members = g_ptr_array_index(buttons, n);
   Task *t = g_ptr_array_index(members, 0);
   gboolean active = FALSE;
   for (guint j = 0; j < members->len; j++) if (((Task *)g_ptr_array_index(members, j))->active) active = TRUE;
 		x = START_WIDTH + 4 + quick_width() + i * tw;
-		if (x >= width - xp_tray_width()) break;
+		if (i * tw >= available) break;
 		if (!luna_draw(cr, "task-button", t == menu_target || (t == pressed && t == hover) ? 2 :
 				active ? (t == hover ? 5 : 4) : t == hover ? 1 : 0,
 				x, 3, tw-3, BAR_HEIGHT-6)) {
@@ -407,7 +418,10 @@ static void task_action(GtkMenuItem *item, gpointer data)
   if (seat) zwlr_foreign_toplevel_handle_v1_activate(t->handle, seat);
   break;
  case 1: zwlr_foreign_toplevel_handle_v1_set_minimized(t->handle); break;
- case 2: zwlr_foreign_toplevel_handle_v1_set_maximized(t->handle); break;
+ case 2:
+  zwlr_foreign_toplevel_handle_v1_set_maximized(t->handle);
+  if (seat) zwlr_foreign_toplevel_handle_v1_activate(t->handle, seat);
+  break;
  case 3: zwlr_foreign_toplevel_handle_v1_close(t->handle); break;
  }
 }
@@ -418,6 +432,40 @@ static void task_menu_closed(GtkWidget *menu, gpointer data)
  task_menu = NULL; g_clear_pointer(&menu_target, task_unref); menu_keyboard(FALSE); schedule_hide(); redraw();
  g_idle_add(dispose_menu, g_object_ref(menu));
 }
+
+static void task_menu_remove(Task *task)
+{
+ if (!task_menu) return;
+
+ GtkWidget *menu = task_menu;
+ GPtrArray *group = g_object_get_data(G_OBJECT(menu), "group-context");
+ if (group) {
+  if (g_ptr_array_find(group, task, NULL)) gtk_menu_popdown(GTK_MENU(menu));
+  return;
+ }
+ if (!g_object_get_data(G_OBJECT(menu), "group-picker")) {
+  if (menu_target == task) gtk_menu_popdown(GTK_MENU(menu));
+  return;
+ }
+
+ GList *items = gtk_container_get_children(GTK_CONTAINER(menu));
+ for (GList *item = items; item; item = item->next) {
+  if (g_object_get_data(G_OBJECT(item->data), "target") != task) continue;
+  if (!items->next) {
+   gtk_menu_popdown(GTK_MENU(menu));
+  } else {
+   if (menu_target == task) {
+    Task *remaining = g_object_get_data(G_OBJECT((item == items ? item->next : items)->data), "target");
+    task_unref(menu_target);
+    menu_target = task_ref(remaining);
+   }
+   gtk_widget_destroy(GTK_WIDGET(item->data));
+  }
+  break;
+ }
+ g_list_free(items);
+}
+
 static GtkWidget *task_menu_new(Task *t)
 {
  GtkWidget *menu = gtk_menu_new();
@@ -478,6 +526,7 @@ static GtkWidget *group_menu_new(GPtrArray *members, gboolean context)
 {
  GtkWidget *menu = gtk_menu_new();
  if (context) {
+  g_object_set_data_full(G_OBJECT(menu), "group-context", g_ptr_array_ref(members), (GDestroyNotify)g_ptr_array_unref);
   const char *labels[] = {"Restore Group", "Minimize Group", "Close Group"};
   gboolean restorable = FALSE, minimizable = FALSE;
   for (guint i = 0; i < members->len; i++) {
@@ -493,6 +542,7 @@ static GtkWidget *group_menu_new(GPtrArray *members, gboolean context)
    gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
   }
  } else {
+  g_object_set_data(G_OBJECT(menu), "group-picker", GINT_TO_POINTER(TRUE));
   for (guint i = 0; i < members->len; i++) {
    Task *task = g_ptr_array_index(members, i);
    GtkWidget *item = gtk_menu_item_new();
@@ -687,7 +737,15 @@ static gboolean scroll(GtkWidget *w, GdkEventScroll *event, gpointer data)
 {
 	int tray_x = event->x - (gtk_widget_get_allocated_width(canvas)-xp_tray_width());
 	if (tray_x >= 0) return xp_tray_scroll(tray_x, event->direction);
-	first_task += event->direction == GDK_SCROLL_UP ? -1 : 1; redraw(); return TRUE;
+	if (!task_at(event->x) || task_menu || start_menu) return FALSE;
+	if (event->direction == GDK_SCROLL_UP || event->direction == GDK_SCROLL_LEFT)
+		first_task--;
+	else if (event->direction == GDK_SCROLL_DOWN || event->direction == GDK_SCROLL_RIGHT)
+		first_task++;
+	GPtrArray *buttons = task_buttons();
+	clamp_task_scroll(buttons, task_width(buttons));
+	g_ptr_array_unref(buttons);
+	redraw(); return TRUE;
 }
 #include "taskbar-group-test.h"
 

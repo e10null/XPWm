@@ -3,13 +3,17 @@
 #undef main
 #include <assert.h>
 static struct wl_event_source *timer;
-static int phase, attempts, group_x;
+static int phase, attempts;
 static int marked(const char *name)
 {
  char path[4096]; snprintf(path, sizeof(path), "%s/%s", getenv("XDG_RUNTIME_DIR"), name); return access(path, F_OK) == 0;
 }
 static void click(uint32_t button)
 {
+ int group_x;
+ char path[4096]; snprintf(path, sizeof(path), "%s/group-position", getenv("XDG_RUNTIME_DIR"));
+ FILE *file = fopen(path, "r"); assert(file); assert(fscanf(file, "%d", &group_x) == 1); fclose(file);
+ assert(selmon->m.width == 640);
  struct wlr_pointer_button_event event = {.button=button, .state=WL_POINTER_BUTTON_STATE_PRESSED, .time_msec=1000+phase*1000};
  wlr_cursor_warp_closest(cursor, NULL, group_x, selmon->m.height-15);
  motionnotify(event.time_msec, NULL, 0, 0, 0, 0); buttonpress(NULL, &event); wlr_seat_pointer_notify_frame(seat);
@@ -25,12 +29,7 @@ static int tick(void *data)
   wlr_output_state_set_custom_mode(&state, 640, 480, 60000);
   assert(wlr_output_commit_state(selmon->wlr_output, &state)); wlr_output_state_finish(&state); phase++; break;
  }
- case 1:
-  if (marked("group-click")) {
-   char path[4096]; snprintf(path, sizeof(path), "%s/group-position", getenv("XDG_RUNTIME_DIR"));
-   FILE *file = fopen(path, "r"); assert(file); assert(fscanf(file, "%d", &group_x) == 1); fclose(file);
-   assert(selmon->m.width == 640); click(BTN_LEFT); phase++;
-  } break;
+ case 1: if (marked("group-click")) { click(BTN_LEFT); phase++; } break;
  case 2: if (marked("group-restore-click")) { click(BTN_RIGHT); phase++; } break;
  case 3: if (marked("group-close-click")) { click(BTN_RIGHT); phase++; } break;
  }

@@ -379,6 +379,28 @@ client_set_border_color(Client *c, const float color[static 4])
 }
 
 static inline void
+client_set_maximized(Client *c, int maximized)
+{
+#ifdef XWAYLAND
+	if (client_is_x11(c)) {
+		wlr_xwayland_surface_set_maximized(c->surface.xwayland, maximized);
+		return;
+	}
+#endif
+	wlr_xdg_toplevel_set_maximized(c->surface.xdg->toplevel, maximized);
+}
+
+static inline int
+client_wants_maximized(Client *c)
+{
+#ifdef XWAYLAND
+	if (client_is_x11(c))
+		return c->surface.xwayland->maximized_horz && c->surface.xwayland->maximized_vert;
+#endif
+	return c->surface.xdg->toplevel->requested.maximized;
+}
+
+static inline void
 client_set_fullscreen(Client *c, int fullscreen)
 {
 #ifdef XWAYLAND

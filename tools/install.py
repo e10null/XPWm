@@ -60,7 +60,10 @@ def dependency_command(manager):
                 'dnf': ['dnf', 'install'], 'zypper': ['zypper', 'install']}
     if manager not in commands:
         raise ValueError('No dependency recipe for this distribution; install the README build requirements manually.')
-    return commands[manager] + packages[manager]
+    return commands[manager] + packages[manager] + [
+        'pipewire', 'wireplumber', 'xdg-desktop-portal', 'xdg-desktop-portal-gtk',
+        'xdg-desktop-portal-wlr', 'slurp',
+    ]
 
 
 def run(command, dry=False, privileged=False):
@@ -109,6 +112,8 @@ def installed_files(prefix):
     files = {Path('compositor/dwl'): ROOT / 'compositor/dwl'}
     files.update({Path('shell') / name: ROOT / 'shell' / name for name in BINARIES})
     files[Path('shell/session.sh')] = ROOT / 'shell/session.sh'
+    portal_config = Path('xdg-desktop-portal/xpwm-portals.conf')
+    files[portal_config] = ROOT / portal_config
     for directory, pattern in (('themes', '*'), ('tools', '*.py'), ('tools', '*.sh'),
                                ('platforms', 'session.sh')):
         for source in (ROOT / directory).rglob(pattern):

@@ -54,12 +54,7 @@ xpmaximize(Client *c, int enabled)
 		resize(c, c->normalgeom, 0);
 		setfloating(c, c->normalfloating);
 	}
-#ifdef XWAYLAND
-	if (client_is_x11(c))
-		wlr_xwayland_surface_set_maximized(c->surface.xwayland, enabled);
-	else
-#endif
-		wlr_xdg_toplevel_set_maximized(c->surface.xdg->toplevel, enabled);
+	client_set_maximized(c, enabled);
 	drawcaption(c);
 	foreignsync();
 }

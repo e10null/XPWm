@@ -25,6 +25,8 @@ class InstallerTests(unittest.TestCase):
             command = installer.dependency_command(manager)
             self.assertTrue(any('0.18' in item for item in command))
             self.assertFalse(any('firefox' in item for item in command))
+            for package in ('pipewire', 'wireplumber', 'xdg-desktop-portal-wlr', 'slurp'):
+                self.assertIn(package, command)
         with self.assertRaises(ValueError): installer.dependency_command(None)
 
     def test_staged_paths_update_and_uninstall(self):
@@ -130,6 +132,14 @@ class InstallerTests(unittest.TestCase):
             files = installer.installed_files(prefix)
         desktop = files[Path('share/applications/xpwm-theme-preview.desktop')].decode()
         self.assertIn('Exec="/tmp/XPWm prefix with spaces/bin/xpwm-theme-preview"', desktop)
+
+    def test_screencast_portal_configuration_is_bundled(self):
+        path = Path('xdg-desktop-portal/xpwm-portals.conf')
+        config = (ROOT / path).read_bytes()
+        self.assertIn(b'org.freedesktop.impl.portal.ScreenCast=wlr', config)
+        with patch.object(Path, 'read_bytes', return_value=config):
+            files = installer.installed_files(Path('/usr/local'))
+        self.assertEqual(files[Path('lib/xpwm') / path], config)
 
     def test_dry_run_is_side_effect_free(self):
         with tempfile.TemporaryDirectory() as directory:

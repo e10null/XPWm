@@ -156,18 +156,14 @@ static gboolean key_press(GtkWidget *widget, GdkEventKey *event, gpointer data)
 
 static gboolean logoff_timeout(gpointer data)
 {
-	const char *argv[4];
-	char uid[32];
 	GError *error = NULL;
 	timeout_id = 0;
 	if (finishing) return G_SOURCE_REMOVE;
 	finishing = TRUE;
 	if (preview_only || g_getenv("XPWM_SESSION_DRY_RUN")) write_marker("logoff");
-	else {
-		g_snprintf(uid, sizeof(uid), "%u", (unsigned)getuid());
-		argv[0] = "loginctl"; argv[1] = "terminate-user"; argv[2] = uid; argv[3] = NULL;
-		if (!g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH,
-			NULL, NULL, NULL, &error)) { g_printerr("XPWm: logoff failed: %s\n", error->message); g_clear_error(&error); }
+	else if (!xpwm_end_session(&error)) {
+		g_printerr("XPWm: logoff failed: %s\n", error->message);
+		g_clear_error(&error);
 	}
 	gtk_main_quit();
 	return G_SOURCE_REMOVE;

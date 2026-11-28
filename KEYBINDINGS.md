@@ -44,8 +44,9 @@ bindings were removed. Media shortcuts work while menus and Alt+Tab are open.
   implemented by dwl's tile layout. Reserved, currently unbound.
 - Super+G and the duplicate Super+Tab group action: tab groups are not implemented.
   Super+Tab cycles ordinary windows. The duplicate group notification is omitted.
-- WM Mode tiles ordinary windows even if previously dragged into floating state;
-  dialogs and fullscreen/maximized windows are exempt. Floating Mode restores
+- WM Mode tiles ordinary windows, including windows that apps try to maximize.
+  Dialogs can float, and the caption and taskbar can explicitly maximize a
+  window. Super+F toggles fullscreen. Floating Mode restores
   geometry saved when entering WM Mode. The mode applies to the selected monitor.
   Mode changes save automatically and restore for that monitor at the next login.
   An unknown output name uses the last saved mode.

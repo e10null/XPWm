@@ -3,8 +3,9 @@ set -eu
 cd "$(dirname "$0")/.."
 . tools/session-theme.sh
 if [ "${1:-}" = client ]; then
- for title in Alpha Beta Gamma Delta; do foot --app-id=xpwm-grouped --title="$title" sh -c 'sleep 25' & done
+ for title in Alpha Beta Gamma Delta Epsilon; do foot --app-id=xpwm-grouped --title="$title" sh -c 'sleep 25' & done
  foot --app-id=xpwm-unrelated --title='Unrelated window' sh -c 'sleep 25' &
+ foot --app-id=xpwm-disposable --title='Disposable window' sh -c 'sleep 25' &
  GDK_BACKEND=wayland XPWM_TASKBAR_GROUP_TEST=1 XPWM_SOUND_MUTE=1 ./shell/xpwm-taskbar
  kill -TERM "$PPID"
  exit 0

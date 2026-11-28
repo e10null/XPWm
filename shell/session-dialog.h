@@ -9,4 +9,5 @@ enum XpwmSessionResponse {
 };
 GtkWidget *session_dialog_open(void);
 GtkWidget *logoff_dialog_open(void);
+gboolean xpwm_end_session(GError **error);
 #endif

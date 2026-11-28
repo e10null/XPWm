@@ -4,33 +4,53 @@ static void group_marker(const char *name)
  char *path = g_build_filename(g_getenv("XDG_RUNTIME_DIR"), name, NULL);
  g_assert_true(g_file_set_contents(path, "passed", -1, NULL)); g_free(path);
 }
+static void group_position(GPtrArray *buttons, guint index)
+{
+ char *path = g_build_filename(g_getenv("XDG_RUNTIME_DIR"), "group-position", NULL);
+ char *coords = g_strdup_printf("%d", START_WIDTH+4+quick_width()+index*task_width(buttons)+20);
+ g_assert_true(g_file_set_contents(path, coords, -1, NULL));
+ g_free(coords);
+ g_free(path);
+}
 static gboolean group_test(gpointer data)
 {
  static guint phase, attempts;
  static Task *target;
- static gboolean capture_wait;
+ static gboolean capture_wait, closed_during_picker;
  if (++attempts > 140) g_error("Taskbar group test timed out at phase %u", phase);
- if (g_list_length(tasks) < (phase >= 6 ? 1 : 5) || !gtk_widget_get_mapped(bar)) return G_SOURCE_CONTINUE;
+ if (g_list_length(tasks) < (phase >= 6 ? 1 : closed_during_picker ? 5 : 7) ||
+     !gtk_widget_get_mapped(bar)) return G_SOURCE_CONTINUE;
  switch (phase) {
  case 0: {
   GPtrArray *buttons = task_buttons();
-  if (buttons->len != 2) { g_ptr_array_unref(buttons); break; }
-  GPtrArray *members = g_ptr_array_index(buttons, 0);
-  /* App arrival order is arbitrary; find the four-window application. */
-  if (members->len != 4) members = g_ptr_array_index(buttons, 1);
-  if (members->len != 4) { g_ptr_array_unref(buttons); break; }
+  if (buttons->len != 3) { g_ptr_array_unref(buttons); break; }
+  guint index = 0;
+  while (index < buttons->len && ((GPtrArray *)g_ptr_array_index(buttons, index))->len != 5) index++;
+  if (index == buttons->len) { g_ptr_array_unref(buttons); break; }
+  GPtrArray *members = g_ptr_array_index(buttons, index);
   target = task_ref(g_ptr_array_index(members, 2));
-  settings.group_similar = FALSE; GPtrArray *separate = task_buttons(); g_assert_cmpuint(separate->len, ==, 5); g_ptr_array_unref(separate);
+  settings.group_similar = FALSE; GPtrArray *separate = task_buttons(); g_assert_cmpuint(separate->len, ==, 7); g_ptr_array_unref(separate);
   settings.group_similar = TRUE;
+  first_task = 6;
   g_assert_true(task_at(START_WIDTH+4+quick_width()+5) == g_ptr_array_index((GPtrArray *)g_ptr_array_index(buttons, 0), 0));
-  char *path = g_build_filename(g_getenv("XDG_RUNTIME_DIR"), "group-position", NULL);
-  guint index = members == g_ptr_array_index(buttons, 0) ? 0 : 1;
-  char *coords = g_strdup_printf("%d", START_WIDTH+4+quick_width()+index*task_width()+20);
-  g_assert_true(g_file_set_contents(path, coords, -1, NULL)); g_free(path); g_free(coords);
+  g_assert_cmpint(first_task, ==, 0);
+  group_position(buttons, index);
   g_ptr_array_unref(buttons); group_marker("group-click"); phase++; break;
  }
  case 1: {
   if (!task_menu) break;
+  if (!closed_during_picker) {
+   Task *representative = menu_target;
+   g_assert_nonnull(representative);
+   zwlr_foreign_toplevel_handle_v1_close(representative->handle);
+   for (GList *l = tasks; l; l = l->next) {
+    Task *t = l->data;
+    if (!g_strcmp0(t->app_id, "xpwm-disposable")) zwlr_foreign_toplevel_handle_v1_close(t->handle);
+   }
+   closed_during_picker = TRUE;
+   break;
+  }
+  if (g_list_length(tasks) != 5) break;
   if (phase == 1 && g_getenv("XPWM_GROUP_SCREENSHOT")) {
    if (!capture_wait) { capture_wait = TRUE; return G_SOURCE_CONTINUE; }
    char *argv[] = {"grim", (char *)g_getenv("XPWM_GROUP_SCREENSHOT"), NULL};
@@ -43,9 +63,12 @@ static gboolean group_test(gpointer data)
  }
  case 2: {
   if (!target->active) break;
-  GPtrArray *buttons = task_buttons(), *members = NULL;
-  for (guint i = 0; i < buttons->len; i++) if (((GPtrArray *)g_ptr_array_index(buttons, i))->len == 4) members = g_ptr_array_index(buttons, i);
-  g_assert_nonnull(members);
+  GPtrArray *buttons = task_buttons();
+  guint index = 0;
+  while (index < buttons->len && ((GPtrArray *)g_ptr_array_index(buttons, index))->len != 4) index++;
+  g_assert_cmpuint(index, <, buttons->len);
+  GPtrArray *members = g_ptr_array_index(buttons, index);
+  group_position(buttons, index);
   GPtrArray *owned = task_members(g_ptr_array_index(members, 0));
   GtkWidget *menu = group_menu_new(owned, TRUE); g_object_ref_sink(menu);
   GList *items = gtk_container_get_children(GTK_CONTAINER(menu)); gtk_menu_item_activate(GTK_MENU_ITEM(g_list_nth_data(items, 1)));
@@ -77,7 +100,7 @@ static gboolean group_test(gpointer data)
   g_assert_cmpstr(((Task *)tasks->data)->app_id, ==, "xpwm-unrelated");
   g_assert_null(target->handle); task_unref(target); target = NULL;
   group_marker("group-passed");
-  g_print("PASS: real crowded taskbar hit regions, pointer-opened group list, member activation, Minimize/Restore/Close Group and unrelated-window preservation\n");
+  g_print("PASS: crowded taskbar hit regions, group list survives window closure, member activation and Minimize/Restore/Close Group\n");
   gtk_main_quit(); return G_SOURCE_REMOVE;
  }
  return G_SOURCE_CONTINUE;

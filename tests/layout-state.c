@@ -94,10 +94,18 @@ static int step(void *data)
   xpallfloat(&(Arg){0});
   assert((browser ? browser : terminal)->maximized);
   xpallfloat(&(Arg){0}); delay = 0; break;
- case 2:
+ case 2: {
+  struct wlr_box geometry = terminal->geom;
   checktiles();
+  /* A maximize request made after map must keep the Wayland client tiled. */
+  terminal->surface.xdg->toplevel->requested.maximized = true;
+  maximizenotify(&terminal->maximize, NULL);
+  assert(!terminal->maximized && !terminal->isfloating);
+  assert(wlr_box_equal(&geometry, &terminal->geom));
+  terminal->surface.xdg->toplevel->requested.maximized = false;
   if (getenv("XPWM_LAYOUT_SCREENSHOT")) spawn(&(Arg)SHCMD("grim \"$XPWM_LAYOUT_SCREENSHOT\""));
   delay = 0; break;
+ }
  case 3:
   xpallfloat(&(Arg){0}); delay = 0; break;
  case 4:
@@ -133,6 +141,10 @@ static int step(void *data)
  case 7:
   c=browser ? browser : terminal;
   assert(wlr_box_equal(&c->geom,&c->mon->w));
+  focusclient(hints, 1);
+  assert(!c->scene->node.enabled && hints->scene->node.enabled && c->maximized);
+  focusclient(c, 1);
+  assert(c->scene->node.enabled);
   xpmaximize(c,0);assert(wlr_box_equal(&c->geom,&saved));
   delay=0;break;
  case 8:
@@ -144,6 +156,10 @@ static int step(void *data)
  case 9:
   c=browser ? browser : terminal;
   assert(wlr_box_equal(&c->geom,&c->mon->m));
+  focusclient(hints, 1);
+  assert(!c->scene->node.enabled && !c->mon->fullscreen_bg->node.enabled && c->isfullscreen);
+  focusclient(c, 1);
+  assert(c->scene->node.enabled && c->mon->fullscreen_bg->node.enabled);
   setfullscreen(c,0);assert(wlr_box_equal(&c->geom,&saved));
   delay=0;break;
  case 10:

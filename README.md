@@ -110,6 +110,24 @@ quotes literally. Use an installation prefix without spaces for SDDM; applicatio
 launchers still support prefixes containing spaces. There is no need to restart
 SDDM while another desktop session is running.
 
+Use **Start → Log Off** or **Super+Shift+M** to end XPWm and return to the
+display manager or TTY that launched it.
+
+### Screen sharing
+
+XPWm routes the Wayland ScreenCast portal through `xdg-desktop-portal-wlr`.
+Install PipeWire, WirePlumber, `xdg-desktop-portal`, `xdg-desktop-portal-wlr`,
+`xdg-desktop-portal-gtk`, and `slurp` for the monitor picker. The installer's
+`--deps` option includes these packages on supported distributions. If your
+distribution ships `xdg-desktop-portal-wlr` 0.8.3 or 0.8.4, use 0.8.5 or newer
+or a package with the screencopy fix backported.
+[xdg-desktop-portal-wlr release notes](https://github.com/emersion/xdg-desktop-portal-wlr/releases/tag/v0.8.5)
+
+After starting a native XPWm session from your display manager or TTY, open the browser or recording app from XPWm
+and select its PipeWire screen capture source. XPWm's wlroots backend shares
+monitors. A user-defined `xpwm-portals.conf` or `portals.conf` can override the
+bundled backend selection.
+
 The public installation includes fallback artwork. To use locally extracted XP
 assets, install the [ISO importer requirements](tools/README.md#one-command-iso-import),
 then run:
@@ -298,7 +316,9 @@ WM Mode/Floating Mode. Tap either Windows/Super key to open or close Start;
 using it in a keyboard or mouse shortcut does not open Start afterward.
 WM Mode tiles ordinary windows, including windows
 previously dragged into floating state. Floating Mode restores saved positions
-and sizes. Dialogs, fullscreen and maximized windows are exempt. Modes are per
+and sizes. WM Mode keeps ordinary windows tiled when apps request maximize.
+Dialogs can float, and the caption and taskbar controls can still explicitly
+maximize a window. Super+F toggles fullscreen. Modes are per
 monitor and saved automatically in `~/.config/xpwm/layouts.ini` (or under
 `$XDG_CONFIG_HOME/xpwm`). Each monitor restores its last mode at the next login;
 monitors without a saved preference start in Floating Mode.

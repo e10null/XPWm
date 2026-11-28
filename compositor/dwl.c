@@ -322,6 +322,7 @@ static void killclient(const Arg *arg);
 static void locksession(struct wl_listener *listener, void *data);
 static void mapnotify(struct wl_listener *listener, void *data);
 static void maximizenotify(struct wl_listener *listener, void *data);
+static void requestmaximize(Client *c);
 static void monocle(Monitor *m);
 static void motionabsolute(struct wl_listener *listener, void *data);
 static void motionnotify(uint32_t time, struct wlr_input_device *device, double sx,
@@ -554,44 +555,71 @@ applyrules(Client *c)
 	setmon(c, mon, newtags);
 }
 
+/* Find a window covering the workspace and include its transient dialogs. */
+static Client *
+covering_client(Client *c, Monitor *m, int remaining)
+{
+	Client *maximized = NULL;
+	/* X11 transient hints can describe a cycle. */
+	for (; remaining > 0 && c && VISIBLEON(c, m); remaining--, c = client_get_parent(c)) {
+		if (c->isfullscreen)
+			return c;
+		if (!maximized && c->maximized && m->lt[m->sellt]->arrange)
+			maximized = c;
+	}
+	return maximized;
+}
+
+static void
+update_client_visibility(Monitor *m, int refresh_suspended)
+{
+	Client *c, *cover, *focused_cover;
+	int visible, client_count = wl_list_length(&clients);
+
+	focused_cover = covering_client(focustop(m), m, client_count);
+	wl_list_for_each(c, &clients, link) {
+		if (c->mon != m)
+			continue;
+		cover = covering_client(c, m, client_count);
+		visible = VISIBLEON(c, m) && (!cover || cover == focused_cover);
+		if (refresh_suspended || c->scene->node.enabled != visible)
+			client_set_suspended(c, !visible);
+		wlr_scene_node_set_enabled(&c->scene->node, visible);
+	}
+	wlr_scene_node_set_enabled(&m->fullscreen_bg->node,
+			focused_cover && focused_cover->isfullscreen);
+}
+
 void
 arrange(Monitor *m)
 {
-	Client *c;
+	Client *c, *cover;
+	int tiled = m->lt[m->sellt]->arrange != NULL;
+	int client_count = wl_list_length(&clients);
 
 	if (!m->wlr_output->enabled)
 		return;
 
-	wl_list_for_each(c, &clients, link) {
-		if (c->mon == m) {
-			wlr_scene_node_set_enabled(&c->scene->node, VISIBLEON(c, m));
-			client_set_suspended(c, !VISIBLEON(c, m));
-			if ((c->maximized && !c->isfullscreen)
-					|| (c->isfullscreen && m->lt[m->sellt]->arrange))
-				resize(c, c->isfullscreen ? m->m : m->w, 0);
-		}
-	}
-
-	wlr_scene_node_set_enabled(&m->fullscreen_bg->node,
-			(c = focustop(m)) && c->isfullscreen);
-
 	strncpy(m->ltsymbol, m->lt[m->sellt]->symbol, LENGTH(m->ltsymbol));
 
-	/* We move all clients (except fullscreen and unmanaged) to LyrTile while
-	 * in floating layout to avoid "real" floating clients be always on top */
-	wl_list_for_each(c, &clients, link) {
-		if (c->mon != m || c->scene->node.parent == layers[LyrFS])
+	wl_list_for_each_reverse(c, &fstack, flink) {
+		if (c->mon != m)
 			continue;
 
-        /* A client previously floated may still be on LyrFloat. Always
-         * derive the layer from the current mode, including tiled clients. */
+		if ((c->maximized && !c->isfullscreen) || (c->isfullscreen && tiled))
+			resize(c, c->isfullscreen ? m->m : m->w, 0);
+
+		/* Floating Mode puts normal windows on the same stacking layer. */
+		cover = covering_client(c, m, client_count);
 		wlr_scene_node_reparent(&c->scene->node,
-				layers[m->lt[m->sellt]->arrange && c->isfloating ? LyrFloat : LyrTile]);
-		client_set_tiled(c, m->lt[m->sellt]->arrange && !c->isfloating && !c->isfullscreen
+				layers[c->isfullscreen || (cover && cover->isfullscreen) ? LyrFS
+				: tiled && c->isfloating ? LyrFloat : LyrTile]);
+		client_set_tiled(c, tiled && !c->isfloating && !c->isfullscreen
 				? WLR_EDGE_TOP | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT : 0);
 	}
 
-	if (m->lt[m->sellt]->arrange)
+	update_client_visibility(m, 1);
+	if (tiled)
 		m->lt[m->sellt]->arrange(m);
 	motionnotify(0, NULL, 0, 0, 0, 0);
 	checkidleinhibitor(NULL);
@@ -1597,6 +1625,7 @@ focusclient(Client *c, int lift)
 		wl_list_remove(&c->flink);
 		wl_list_insert(&fstack, &c->flink);
 		selmon = c->mon;
+		update_client_visibility(c->mon, 0);
 		c->isurgent = 0;
 		client_restack_surface(c);
 
@@ -2124,12 +2153,8 @@ mapnotify(struct wl_listener *listener, void *data)
 		applyrules(c);
 	}
 	placewindow(c, p);
-	if (c->type == XDGShell && c->surface.xdg->toplevel->requested.maximized) {
-		if (!c->mon->lt[c->mon->sellt]->arrange || c->isfloating)
-			xpmaximize(c, 1);
-		else
-			wlr_xdg_toplevel_set_maximized(c->surface.xdg->toplevel, false);
-	}
+	if (client_wants_maximized(c))
+		requestmaximize(c);
 	foreigncreate(c);
 	printstatus();
 
@@ -2145,14 +2170,26 @@ void
 maximizenotify(struct wl_listener *listener, void *data)
 {
 	Client *c = wl_container_of(listener, c, maximize);
-#ifdef XWAYLAND
-	if (client_is_x11(c)) {
-		xpmaximize(c, c->surface.xwayland->maximized_horz && c->surface.xwayland->maximized_vert);
+	requestmaximize(c);
+}
+
+static void
+requestmaximize(Client *c)
+{
+	int maximized;
+
+	if (!c->mon || !client_surface(c)->mapped || client_is_unmanaged(c))
 		return;
-	}
-#endif
-	xpmaximize(c, c->surface.xdg->toplevel->requested.maximized);
-	if (c->surface.xdg->initialized)
+
+	/* Apps may restore a saved maximized state after mapping. WM Mode
+	 * keeps ordinary windows tiled unless maximized through the shell. */
+	maximized = client_wants_maximized(c);
+	if (!maximized || client_manual_geometry(c))
+		xpmaximize(c, maximized);
+	else
+		client_set_maximized(c, c->maximized);
+
+	if (c->type == XDGShell)
 		wlr_xdg_surface_schedule_configure(c->surface.xdg);
 }
 
@@ -2663,11 +2700,14 @@ resize(Client *c, struct wlr_box geo, int interact)
 void
 run(char *startup_cmd)
 {
+	char pid[32];
 	/* Add a Unix socket to the Wayland display. */
 	const char *socket = wl_display_add_socket_auto(dpy);
 	if (!socket)
 		die("startup: display_add_socket_auto");
 	setenv("WAYLAND_DISPLAY", socket, 1);
+	snprintf(pid, sizeof(pid), "%ld", (long)getpid());
+	setenv("XPWM_COMPOSITOR_PID", pid, 1);
 
 	/* Start the backend. This will enumerate outputs and inputs, become the DRM
 	 * master, etc */
@@ -2756,14 +2796,10 @@ setcursorshape(struct wl_listener *listener, void *data)
 void
 setfloating(Client *c, int floating)
 {
-	Client *p = client_get_parent(c);
 	c->isfloating = floating;
 	/* If in floating layout do not change the client's layer */
 	if (!c->mon || !client_surface(c)->mapped || !c->mon->lt[c->mon->sellt]->arrange)
 		return;
-	wlr_scene_node_reparent(&c->scene->node, layers[c->isfullscreen ||
-			(p && p->isfullscreen) ? LyrFS
-			: c->isfloating ? LyrFloat : LyrTile]);
 	arrange(c->mon);
 	printstatus();
 }
@@ -2777,9 +2813,6 @@ setfullscreen(Client *c, int fullscreen)
 		return;
 	c->bw = fullscreen ? 0 : borderpx;
 	client_set_fullscreen(c, fullscreen);
-	wlr_scene_node_reparent(&c->scene->node, layers[c->isfullscreen
-			? LyrFS : c->isfloating ? LyrFloat : LyrTile]);
-
 	if (fullscreen) {
 		if (!was_fullscreen) c->prev = c->geom;
 		resize(c, c->mon->m, 0);
